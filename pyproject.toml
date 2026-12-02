@@ -17,7 +17,7 @@ dependencies = [
 ]
 
 [project.scripts]
-nate-phonogen = "nate-phonogen.cli:cli"
+nate-phonogen = "nate_phonogen.cli:cli"
 
 [dependency-groups]
 dev = [
