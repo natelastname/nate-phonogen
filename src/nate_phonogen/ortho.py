@@ -5,7 +5,7 @@ Rules:
 - Rewrites are always 2 characters -> 2 characters.
 - Spaces and punctuation do not participate.
 - Every adjacent letter pair created by a rewrite must have appeared in the
-  original corpus.
+  input text or a supplied reference word.
 - Replacement text is marked touched and cannot be rewritten again.
 - Several mitigation strategies handle source bigrams whose many contexts make
   global replacement difficult. Their relative frequencies are configurable.
@@ -39,10 +39,8 @@ from __future__ import annotations
 
 import argparse
 import random
-import re
-from collections import Counter, defaultdict
+from collections import Counter
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Iterable, Mapping, Sequence
 
 from .util import WORD_RE, force_grammatical, subtract_words
@@ -494,6 +492,7 @@ def mutate_text(
     max_attempts_per_round: int = 20,
     verify: bool = True,
     verbose: bool = False,
+    reference_words: Iterable[str] = (),
 ) -> tuple[str, list[RewriteRecord]]:
     if rounds < 0:
         raise ValueError("rounds cannot be negative")
@@ -508,13 +507,17 @@ def mutate_text(
     if not original_counts:
         raise ValueError("input does not contain any within-word bigrams")
 
-    allowed = set(original_counts)
+    replacement_counts = original_counts + original_bigram_counts(
+        " ".join(reference_words)
+    )
+    allowed = set(replacement_counts)
     replacements = list(allowed)
     previous_text = [text]
     current_text = text
     touched: list[bool] = [False] * len(text)
     history: list[RewriteRecord] = []
     weights = dict(strategy_weights or DEFAULT_STRATEGY_WEIGHTS)
+    subbed = ""
 
     for round_index in range(1, rounds + 1):
         record: RewriteRecord | None = None
@@ -552,7 +555,7 @@ def mutate_text(
                     occurrences,
                     candidate_replacements,
                     allowed,
-                    original_counts,
+                    replacement_counts,
                     replacement_weighting,
                 )
             elif strategy == "compatible":
@@ -562,7 +565,7 @@ def mutate_text(
                     occurrences,
                     candidate_replacements,
                     allowed,
-                    original_counts,
+                    replacement_counts,
                     replacement_weighting,
                 )
             elif strategy == "subset":
@@ -572,7 +575,7 @@ def mutate_text(
                     occurrences,
                     candidate_replacements,
                     allowed,
-                    original_counts,
+                    replacement_counts,
                     replacement_weighting,
                     subset_min_fraction=subset_min_fraction,
                     subset_max_fraction=subset_max_fraction,
@@ -584,7 +587,7 @@ def mutate_text(
                     occurrences,
                     candidate_replacements,
                     allowed,
-                    original_counts,
+                    replacement_counts,
                     replacement_weighting,
                 )
             else:

@@ -6,11 +6,13 @@ Created on 2026-07-21T21:26:39-04:00
 """
 from __future__ import annotations
 
+import json
+import math
 import random
 import re
 import unicodedata
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from difflib import SequenceMatcher
 from enum import StrEnum
 from itertools import pairwise
@@ -19,6 +21,7 @@ from typing import Sequence
 VOWELS = frozenset("aeiouy")
 VOWEL_RUN = re.compile(r"[aeiouy]+")
 VOWEL_LIGATURES = str.maketrans({"æ": "a", "œ": "o"})
+PARTS_VERSION = 1
 
 
 @dataclass(frozen=True)
@@ -33,6 +36,65 @@ class CorpusParts:
     middles: tuple[WeightedPart, ...]
     ends: tuple[WeightedPart, ...]
     words: frozenset[str]
+
+    def to_json(self) -> str:
+        data = {
+            "version": PARTS_VERSION,
+            "starts": [asdict(part) for part in self.starts],
+            "middles": [asdict(part) for part in self.middles],
+            "ends": [asdict(part) for part in self.ends],
+            "words": sorted(self.words),
+        }
+        return json.dumps(data, ensure_ascii=False, indent=2, allow_nan=False) + "\n"
+
+    @classmethod
+    def from_json(cls, text: str) -> CorpusParts:
+        data = json.loads(text)
+        if not isinstance(data, dict):
+            raise ValueError("Expected a JSON object containing word parts.")
+        version = data.get("version")
+        if type(version) is not int or version != PARTS_VERSION:
+            raise ValueError(f"Unsupported word parts version {version!r}.")
+
+        def read_group(group: str) -> tuple[WeightedPart, ...]:
+            rows = data.get(group)
+            if not isinstance(rows, list) or not rows:
+                raise ValueError(f"Expected a nonempty '{group}' array.")
+
+            parts = []
+            for index, row in enumerate(rows):
+                location = f"{group}[{index}]"
+                if not isinstance(row, dict):
+                    raise ValueError(f"Expected an object at {location}.")
+                part = row.get("text")
+                if not isinstance(part, str) or not part.isalpha():
+                    raise ValueError(f"Invalid part text at {location}.")
+
+                weight = row.get("weight")
+                try:
+                    value = float(weight) if type(weight) in (int, float) else 0.0
+                except OverflowError:
+                    value = math.inf
+                if not math.isfinite(value) or value <= 0:
+                    raise ValueError(f"Invalid part weight at {location}.")
+                parts.append(WeightedPart(part, value))
+
+            if not math.isfinite(sum(part.weight for part in parts)):
+                raise ValueError(f"Part weights in '{group}' are too large.")
+            return tuple(parts)
+
+        words = data.get("words")
+        if not isinstance(words, list) or any(
+            not isinstance(word, str) or not word for word in words
+        ):
+            raise ValueError("Expected a 'words' array containing source vocabulary.")
+
+        return cls(
+            starts=read_group("starts"),
+            middles=read_group("middles"),
+            ends=read_group("ends"),
+            words=frozenset(word.casefold() for word in words),
+        )
 
 
 @dataclass(frozen=True)
@@ -506,10 +568,15 @@ def generate_codenames(
     max_per_prefix: int = 2,
     max_per_suffix: int = 2,
     corpus: str | None = None,
+    parts: CorpusParts | None = None,
 ) -> list[str]:
-    """Generate names using built-in parts or parts learned from a text."""
+    """Generate names from built-in parts, corpus text, or loaded parts."""
+    if corpus is not None:
+        if parts is not None:
+            raise ValueError("Provide either corpus text or learned parts.")
+        parts = learn_corpus_parts(corpus)
+
     rng = random.Random(seed)
-    parts = learn_corpus_parts(corpus) if corpus is not None else None
     source_words = parts.words if parts is not None else frozenset()
     candidates_by_name: dict[str, Candidate] = {}
 
