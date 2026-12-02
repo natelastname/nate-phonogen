@@ -12,8 +12,8 @@ authors = [
   { name = "Nathan Nichols", email = "communications@resultsmotivated.com" },
 ]
 dependencies = [
+  "cyclopts>=4,<5",
   "loguru>=0.7.3,<0.8",
-  "argh>=0.31.3,<0.32",
 ]
 
 [project.scripts]
