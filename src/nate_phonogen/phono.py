@@ -8,19 +8,31 @@ from __future__ import annotations
 
 import random
 import re
+import unicodedata
 from collections import Counter
 from dataclasses import dataclass
 from difflib import SequenceMatcher
 from enum import StrEnum
+from itertools import pairwise
 from typing import Sequence
 
 VOWELS = frozenset("aeiouy")
+VOWEL_RUN = re.compile(r"[aeiouy]+")
+VOWEL_LIGATURES = str.maketrans({"æ": "a", "œ": "o"})
 
 
 @dataclass(frozen=True)
 class WeightedPart:
     text: str
     weight: float = 1.0
+
+
+@dataclass(frozen=True)
+class CorpusParts:
+    starts: tuple[WeightedPart, ...]
+    middles: tuple[WeightedPart, ...]
+    ends: tuple[WeightedPart, ...]
+    words: frozenset[str]
 
 
 @dataclass(frozen=True)
@@ -165,6 +177,78 @@ KNOWN_WORDS = (
 )
 
 
+def vowel_spelling(text: str) -> str:
+    """Fold Latin vowel marks while keeping positions in the original spelling."""
+    if text.isascii():
+        return text
+    return "".join(unicodedata.normalize("NFD", char)[0] for char in text).translate(
+        VOWEL_LIGATURES
+    )
+
+
+def learn_corpus_parts(text: str) -> CorpusParts:
+    """Learn weighted syllable fragments using the vocabulary in a text."""
+    normalized = unicodedata.normalize("NFC", text).lower()
+    words = set(re.findall(r"[^\W\d_]+", normalized))
+    nuclei_by_word = {
+        word: tuple(VOWEL_RUN.finditer(vowel_spelling(word)))
+        for word in words
+        if len(word) >= 2 and word.isalpha()
+    }
+    onsets = {
+        word[: nuclei[0].start()] for word, nuclei in nuclei_by_word.items() if nuclei
+    }
+    all_parts: Counter[str] = Counter()
+    starts: Counter[str] = Counter()
+    middles: Counter[str] = Counter()
+    ends: Counter[str] = Counter()
+
+    for word, nuclei in nuclei_by_word.items():
+        if not nuclei:
+            continue
+
+        parts = []
+        start = 0
+        for left, right in pairwise(nuclei):
+            # Prefer the longest cluster also seen at a word start. Leave one
+            # consonant with the next vowel when no such onset was observed.
+            onset_end = right.start()
+            boundary = next(
+                (
+                    index
+                    for index in range(max(left.end(), onset_end - 3), onset_end)
+                    if word[index:onset_end] in onsets
+                ),
+                onset_end - 1,
+            )
+            parts.append(word[start:boundary])
+            start = boundary
+        parts.append(word[start:])
+
+        all_parts.update(set(parts))
+        if len(parts) > 1:
+            starts[parts[0]] += 1
+            middles.update(set(parts[1:-1]))
+            ends[parts[-1]] += 1
+
+    if len(all_parts) < 2:
+        raise ValueError(
+            "The input needs at least two distinct vowel-containing parts."
+        )
+
+    def weighted_parts(counts: Counter[str]) -> tuple[WeightedPart, ...]:
+        return tuple(
+            WeightedPart(part, count**0.5) for part, count in sorted(counts.items())
+        )
+
+    return CorpusParts(
+        starts=weighted_parts(starts or all_parts),
+        middles=weighted_parts(middles or all_parts),
+        ends=weighted_parts(ends or all_parts),
+        words=frozenset(word.casefold() for word in words),
+    )
+
+
 def weighted_pick(
     rng: random.Random,
     choices: Sequence[WeightedPart],
@@ -242,6 +326,7 @@ def known_word_similarity(name: str) -> float:
 
 
 def score_name(name: str) -> float:
+    name = vowel_spelling(name)
     score = 0.0
 
     score -= abs(len(name) - 8) * 0.25
@@ -302,15 +387,38 @@ def generate_candidate(rng: random.Random) -> Candidate:
     )
 
 
+def generate_corpus_candidate(
+    rng: random.Random, parts: CorpusParts
+) -> Candidate | None:
+    prefix = weighted_pick(rng, parts.starts)
+    middle = weighted_pick(rng, parts.middles) if rng.random() < 0.65 else ""
+    suffix = weighted_pick(rng, parts.ends)
+    if prefix == suffix or middle in (prefix, suffix):
+        return None
+
+    root = prefix + middle
+    name = root + suffix
+
+    return Candidate(
+        name=name.capitalize(),
+        pattern=Pattern.PSEUDOWORD.value,
+        prefix=prefix,
+        root=root,
+        suffix=suffix,
+        score=score_name(name),
+    )
+
+
 def is_valid(candidate: Candidate) -> bool:
     name = candidate.normalized
+    spelling = vowel_spelling(name)
 
     return (
         5 <= len(name) <= 14
         and name.isalpha()
-        and 0.25 <= vowel_ratio(name) <= 0.62
-        and max_consonant_run(name) <= 3
-        and re.search(r"[aeiouy]{3,}", name) is None
+        and 0.25 <= vowel_ratio(spelling) <= 0.62
+        and max_consonant_run(spelling) <= 3
+        and re.search(r"[aeiouy]{3,}", spelling) is None
     )
 
 
@@ -321,8 +429,8 @@ def similarity_key(name: str) -> str:
     Collapses vowels and repeated consonants so that names like
     Kelar, Kelor, and Keelar land in the same rough family.
     """
-    normalized = name.casefold()
-    normalized = re.sub(r"[aeiouy]+", "V", normalized)
+    normalized = vowel_spelling(name.casefold())
+    normalized = VOWEL_RUN.sub("V", normalized)
     normalized = re.sub(r"(.)\1+", r"\1", normalized)
     return normalized
 
@@ -397,13 +505,22 @@ def generate_codenames(
     candidate_pool_size: int = 1_000,
     max_per_prefix: int = 2,
     max_per_suffix: int = 2,
+    corpus: str | None = None,
 ) -> list[str]:
+    """Generate names using built-in parts or parts learned from a text."""
     rng = random.Random(seed)
+    parts = learn_corpus_parts(corpus) if corpus is not None else None
+    source_words = parts.words if parts is not None else frozenset()
     candidates_by_name: dict[str, Candidate] = {}
 
     for _ in range(candidate_pool_size):
-        candidate = generate_candidate(rng)
+        if parts is None:
+            candidate = generate_candidate(rng)
+        else:
+            candidate = generate_corpus_candidate(rng, parts)
 
+        if candidate is None or candidate.normalized in source_words:
+            continue
         if not is_valid(candidate):
             continue
 

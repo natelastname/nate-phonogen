@@ -18,15 +18,31 @@ cli = App(name="nate-phonogen")
 
 
 @cli.command
-def phono():
-    """Generate pronounceable codenames."""
+def phono(
+    infile: Annotated[
+        Path | None, Parameter(validator=validators.Path(exists=True, dir_okay=False))
+    ] = None,
+    /,
+):
+    """Generate pronounceable codenames.
+
+    Parameters
+    ----------
+    infile
+        Optional UTF-8 text file to learn word parts from.
+    """
+    try:
+        corpus = infile.read_text(encoding="utf-8") if infile is not None else None
+        codenames = generate_codenames(corpus=corpus)
+    except (OSError, ValueError) as exc:
+        raise SystemExit(f"Could not generate codenames from {infile}: {exc}") from None
+
+    if infile is not None and not codenames:
+        raise SystemExit(f"No new codenames found in {infile}. Try a more varied text.")
+
     logger.info(__name__)
     print("General:")
-    for codename in generate_codenames(
-        count=20,
-        max_per_prefix=2,
-        max_per_suffix=2,
-    ):
+    for codename in codenames:
         print(f"  {codename}")
 
 
