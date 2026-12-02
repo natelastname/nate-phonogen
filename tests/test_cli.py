@@ -1,3 +1,4 @@
+import json
 import subprocess
 import sys
 
@@ -28,9 +29,10 @@ def test_extract_saves_parts_that_phono_and_ortho_can_reuse(tmp_path):
     loaded = CorpusParts.from_json(parts_file.read_text(encoding="utf-8"))
 
     result = run("phono", "--parts", parts_file.name)
-    names = {name.strip().casefold() for name in result.stdout.splitlines()[1:]}
+    names = json.loads(result.stdout)
     assert names
-    assert names.isdisjoint(loaded.words)
+    assert result.stdout == json.dumps(names, ensure_ascii=False, indent=2) + "\n"
+    assert loaded.words.isdisjoint(name.casefold() for name in names)
 
     input_file = tmp_path / "target.txt"
     input_file.write_text("zz", encoding="utf-8")

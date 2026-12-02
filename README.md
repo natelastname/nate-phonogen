@@ -11,7 +11,8 @@ uv sync
 ## Usage
 
 Generate codenames from the built-in word parts or pass a UTF-8 text file to
-learn parts from its vocabulary.
+learn parts from its vocabulary. `phono` prints a JSON array of names with
+two-space indentation.
 
 ```sh
 uv run nate-phonogen phono

@@ -5,12 +5,12 @@ Created on 2026-07-21T21:26:39-04:00
 @author: nate
 """
 
+import json
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from typing import Annotated
 
 from cyclopts import App, Parameter, validators
-from loguru import logger
 
 from .ortho import mutate_text
 from .phono import CorpusParts, generate_codenames, learn_corpus_parts
@@ -59,7 +59,7 @@ def phono(
     *,
     parts: Annotated[Path | None, EXISTING_FILE] = None,
 ):
-    """Generate pronounceable codenames.
+    """Generate pronounceable codenames as a JSON array.
 
     Parameters
     ----------
@@ -82,10 +82,7 @@ def phono(
     if source is not None and not codenames:
         raise SystemExit(f"No new codenames found in {source}. Try a more varied text.")
 
-    logger.info(__name__)
-    print("General:")
-    for codename in codenames:
-        print(f"  {codename}")
+    print(json.dumps(codenames, ensure_ascii=False, indent=2))
 
 
 @cli.command

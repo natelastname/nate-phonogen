@@ -13,7 +13,6 @@ authors = [
 ]
 dependencies = [
   "cyclopts>=4,<5",
-  "loguru>=0.7.3,<0.8",
 ]
 
 [project.scripts]
